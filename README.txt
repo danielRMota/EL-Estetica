@@ -4,7 +4,7 @@ EL SAÚDE & ESTÉTICA — SITE E AGENDA ONLINE
 O que tem aqui
 --------------
 - index.html, css/, js/, assets/   o site público, com o agendamento online
-- admin/                           o painel da Dra. Ericka (endereço do site + /admin)
+- admin/                           o painel da Dra. Ericka (endereço do site + /admin, ou o endereço secreto de CAMINHO_PAINEL)
 - server.js                        o servidor que guarda a agenda (Node.js, sem instalar nada além dele)
 - dados/                           criado na primeira vez que o servidor roda:
                                    agenda.json (agendamentos e horários) e SENHA-INICIAL.txt

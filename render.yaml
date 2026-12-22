@@ -28,6 +28,14 @@ services:
       # senha inicial do painel da Dra. Ericka: o Render pede no painel dele (mínimo 8 caracteres)
       - key: SENHA_ADMIN
         sync: false
+      # endereço secreto do painel (sem ele, o painel fica em /admin). Veja a Parte 7 do guia.
+      - key: CAMINHO_PAINEL
+        sync: false
+      # código de acesso por e-mail (Resend). Sem as duas, o login pede só a senha.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_CODIGO
+        sync: false
     disk:
       name: dados
       mountPath: /var/data

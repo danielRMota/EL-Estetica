@@ -23,6 +23,28 @@ const CONFIAR_PROXY = process.env.CONFIAR_PROXY === '1';
 // "x-forwarded-for": primeiro valor do X-Forwarded-For. Outro nome: usa esse cabeçalho.
 const CABECALHO_IP = (process.env.CABECALHO_IP || '').trim().toLowerCase();
 
+// Endereço do painel. Na internet, use um caminho difícil de adivinhar (ex.: painel-k7x2m9q4):
+// o /admin passa a responder "página não encontrada", como qualquer endereço que não existe.
+const CAMINHO_PAINEL = (process.env.CAMINHO_PAINEL || 'admin').trim().replace(/^\/+|\/+$/g, '');
+if (!/^[A-Za-z0-9_-]{4,80}$/.test(CAMINHO_PAINEL) || /^(api|assets|css|js|sobre)$/i.test(CAMINHO_PAINEL)) {
+  console.error('CAMINHO_PAINEL inválido. Use de 4 a 80 letras, números, "-" ou "_" (ex.: painel-k7x2m9q4).');
+  process.exit(1);
+}
+const BASE_PAINEL = '/' + CAMINHO_PAINEL + '/';
+const BASE_API_PAINEL = BASE_PAINEL + 'api/';
+
+// Verificação em duas etapas: depois da senha, o painel pede um código enviado por e-mail
+// (pelo serviço Resend). Sem RESEND_API_KEY e EMAIL_CODIGO, o login pede só a senha.
+const RESEND_API_KEY = (process.env.RESEND_API_KEY || '').trim();
+const EMAIL_CODIGO = (process.env.EMAIL_CODIGO || '')
+  .split(',')
+  .map((e) => e.trim())
+  .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
+const EMAIL_REMETENTE = (process.env.EMAIL_REMETENTE || '').trim() || 'EL Saúde & Estética <onboarding@resend.dev>';
+const CODIGO_POR_EMAIL = Boolean(RESEND_API_KEY && EMAIL_CODIGO.length);
+const CODIGO_MS = 10 * 60 * 1000;
+const CODIGO_MAX_ERROS = 5;
+
 const DIAS_PASSADOS_NO_PAINEL = 14;
 const DIAS_FUTUROS_NO_PAINEL = 120;
 const DIAS_GUARDANDO_HISTORICO = 90;
@@ -171,7 +193,7 @@ function criarSenhaInicial() {
       '',
       'Senha: ' + senha,
       '',
-      'Entre no painel (endereço do site + /admin), abra "Configurações"',
+      'Entre no painel (endereço do site + ' + BASE_PAINEL + '), abra "Configurações"',
       'e troque por uma senha sua. Este arquivo é apagado quando a senha é trocada.',
       '',
     ].join('\r\n'),
@@ -219,6 +241,73 @@ function cookieDeSessao(req, valor, maxAgeSeg) {
 
 function exigirLogin(req) {
   if (!tokenValido(lerCookie(req, 'sessao'))) throw new Erro(401, 'Entre com a senha para continuar.');
+}
+
+/* ---------- código de acesso por e-mail ---------- */
+
+let desafio = null; // { token, hash, expira, erros } — só um código vale por vez
+
+function hashDoCodigo(codigo) {
+  return crypto.createHash('sha256').update(estado.admin.segredo + ':' + codigo).digest();
+}
+
+function textosIguais(a, b) {
+  const x = Buffer.from(String(a));
+  const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+function mascararEmail(email) {
+  const [usuario, dominio] = email.split('@');
+  const meio = '*'.repeat(Math.max(1, Math.min(usuario.length - 2, 6)));
+  return (usuario.length <= 2 ? usuario[0] + meio : usuario[0] + meio + usuario.slice(-1)) + '@' + dominio;
+}
+
+const destinoDoCodigo = () => EMAIL_CODIGO.map(mascararEmail).join(', ');
+
+async function enviarCodigo(codigo) {
+  const minutos = CODIGO_MS / 60000;
+  const texto = [
+    `Seu código para entrar no painel da EL Saúde & Estética é: ${codigo}`,
+    '',
+    `Ele vale por ${minutos} minutos e só pode ser usado uma vez.`,
+    '',
+    'Se não foi você que tentou entrar, alguém sabe a senha do painel.',
+    'Troque a senha em Configurações assim que puder.',
+  ].join('\n');
+  const html =
+    '<div style="font-family:Arial,sans-serif;color:#17130f;max-width:420px">' +
+    '<p>Seu código para entrar no painel da <strong>EL Saúde &amp; Estética</strong> é:</p>' +
+    `<p style="font-size:32px;letter-spacing:6px;font-weight:bold;color:#80591a;margin:16px 0">${codigo}</p>` +
+    `<p>Ele vale por ${minutos} minutos e só pode ser usado uma vez.</p>` +
+    '<p style="color:#6b6259;font-size:14px">Se não foi você que tentou entrar, alguém sabe a senha do painel. ' +
+    'Troque a senha em Configurações assim que puder.</p></div>';
+
+  let resposta;
+  try {
+    resposta = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + RESEND_API_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        from: EMAIL_REMETENTE,
+        to: EMAIL_CODIGO,
+        subject: `${codigo} é o seu código de acesso ao painel`,
+        text: texto,
+        html,
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch (erro) {
+    console.error('Falha ao enviar o código por e-mail:', erro.message);
+    resposta = null;
+  }
+  if (!resposta || !resposta.ok) {
+    if (resposta) {
+      const detalhe = await resposta.text().catch(() => '');
+      console.error('Falha ao enviar o código por e-mail:', resposta.status, detalhe.slice(0, 500));
+    }
+    throw new Erro(502, 'Não foi possível enviar o código por e-mail agora. Tente de novo em instantes.');
+  }
 }
 
 /* ---------- limite de tentativas ---------- */
@@ -321,6 +410,7 @@ function painel() {
     agora: agora.hora,
     config: estado.config,
     senhaProvisoria: Boolean(estado.admin.provisoria),
+    codigoPorEmail: CODIGO_POR_EMAIL ? destinoDoCodigo() : null,
     dias,
   };
 }
@@ -456,8 +546,9 @@ const CAMINHOS_PUBLICOS = [
   /^\/assets\/[\w\-./]+$/,
   /^\/css\/[\w\-.]+$/,
   /^\/js\/[\w\-.]+$/,
-  /^\/admin\/[\w\-.]+$/,
 ];
+// Os arquivos da pasta admin/ só existem dentro do caminho do painel.
+const ARQUIVO_DO_PAINEL = /^[\w\-]+\.(css|js)$/;
 
 const SEGURANCA = {
   'X-Content-Type-Options': 'nosniff',
@@ -512,8 +603,10 @@ function servirArquivo(req, res, caminhoUrl) {
   let relativo = null;
   if (caminhoUrl === '/' || caminhoUrl === '/index.html') relativo = 'index.html';
   else if (caminhoUrl === '/sobre' || caminhoUrl === '/sobre.html') relativo = 'sobre.html';
-  else if (caminhoUrl === '/admin/' || caminhoUrl === '/admin/index.html') relativo = 'admin/index.html';
-  else if (caminhoUrl === '/favicon.ico') relativo = 'assets/favicon.png';
+  else if (caminhoUrl === BASE_PAINEL || caminhoUrl === BASE_PAINEL + 'index.html') relativo = 'admin/index.html';
+  else if (caminhoUrl.startsWith(BASE_PAINEL) && ARQUIVO_DO_PAINEL.test(caminhoUrl.slice(BASE_PAINEL.length))) {
+    relativo = 'admin/' + caminhoUrl.slice(BASE_PAINEL.length);
+  } else if (caminhoUrl === '/favicon.ico') relativo = 'assets/favicon.png';
   else if (!caminhoUrl.includes('..') && CAMINHOS_PUBLICOS.some((r) => r.test(caminhoUrl))) {
     relativo = caminhoUrl.slice(1);
   }
@@ -534,7 +627,11 @@ function servirArquivo(req, res, caminhoUrl) {
     'Cache-Control': midia ? 'public, max-age=86400' : 'no-cache',
     'Accept-Ranges': 'bytes',
   };
-  if (relativo.startsWith('admin/')) cabecalhos['X-Robots-Tag'] = 'noindex, nofollow';
+  if (relativo.startsWith('admin/')) {
+    cabecalhos['X-Robots-Tag'] = 'noindex, nofollow';
+    cabecalhos['Cache-Control'] = 'no-store';
+    cabecalhos['Referrer-Policy'] = 'no-referrer'; // o endereço do painel não vaza para outros sites
+  }
 
   // Vídeos são enviados em pedaços: o navegador pede só o trecho que vai tocar
   // (obrigatório no iPhone, e deixa o vídeo começar sem baixar o arquivo inteiro).
@@ -576,50 +673,102 @@ async function tratarApi(req, res, rota) {
     return responderJson(res, 201, { agendamento: feito, agenda: agendaPublica() });
   }
 
+  throw new Erro(404, 'Rota não encontrada.');
+}
+
+/** Rotas do painel. "rota" vem sem o começo (ex.: "login", "agendamentos/..."). */
+async function tratarPainel(req, res, rota) {
+  const metodo = req.method;
+
   /* --- entrar e sair --- */
-  if (rota === '/api/admin/login' && metodo === 'POST') {
-    const chave = 'login:' + ipDe(req);
-    // Limite por IP e um limite geral: mesmo que alguém consiga disfarçar o IP,
-    // não dá para testar milhares de senhas.
+  // Senha e código errados contam juntos. Limite por IP e um limite geral: mesmo que alguém
+  // consiga disfarçar o IP, não dá para testar milhares de senhas ou de códigos.
+  const chaveLogin = 'login:' + ipDe(req);
+  const conferirLimite = () => {
     if (
-      tentativasRecentes(chave, 15 * 60 * 1000).length >= 8 ||
+      tentativasRecentes(chaveLogin, 15 * 60 * 1000).length >= 8 ||
       tentativasRecentes('login:todos', 15 * 60 * 1000).length >= 40
     ) {
       throw new Erro(429, 'Muitas tentativas. Aguarde 15 minutos e tente de novo.');
     }
-    const corpo = await lerCorpo(req);
-    if (!senhaConfere(corpo.senha)) {
-      registrarTentativa(chave);
-      registrarTentativa('login:todos');
-      throw new Erro(401, 'Senha incorreta.');
-    }
-    return responderJson(res, 200, painel(), {
+  };
+  const registrarErro = () => {
+    registrarTentativa(chaveLogin);
+    registrarTentativa('login:todos');
+  };
+  const entrar = () =>
+    responderJson(res, 200, painel(), {
       'Set-Cookie': cookieDeSessao(req, novoToken(), Math.floor(SESSAO_MS / 1000)),
     });
+
+  if (rota === 'login' && metodo === 'POST') {
+    conferirLimite();
+    const corpo = await lerCorpo(req);
+    if (!senhaConfere(corpo.senha)) {
+      registrarErro();
+      throw new Erro(401, 'Senha incorreta.');
+    }
+    if (!CODIGO_POR_EMAIL) return entrar();
+
+    // Senha certa: manda um código para o e-mail da Dra. e espera por ele.
+    if (tentativasRecentes('codigo:envios', 15 * 60 * 1000).length >= 6) {
+      throw new Erro(429, 'Já enviamos vários códigos. Aguarde alguns minutos e use o último que chegou.');
+    }
+    const codigo = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    await enviarCodigo(codigo);
+    registrarTentativa('codigo:envios');
+    const token = crypto.randomBytes(24).toString('hex');
+    desafio = { token, hash: hashDoCodigo(codigo), expira: Date.now() + CODIGO_MS, erros: 0 };
+    return responderJson(res, 200, {
+      etapa: 'codigo',
+      desafio: token,
+      destino: destinoDoCodigo(),
+      minutos: CODIGO_MS / 60000,
+    });
   }
-  if (rota === '/api/admin/primeiro-acesso' && metodo === 'GET') {
+  if (rota === 'login/codigo' && metodo === 'POST') {
+    conferirLimite();
+    const corpo = await lerCorpo(req);
+    const atual = desafio;
+    // 410: o código não vale mais; o painel volta para a senha.
+    if (!atual || !textosIguais(corpo.desafio, atual.token) || atual.expira < Date.now()) {
+      throw new Erro(410, 'Esse código expirou. Entre com a senha de novo para receber outro.');
+    }
+    const codigo = String(corpo.codigo || '').replace(/\D/g, '');
+    if (codigo.length !== 6 || !crypto.timingSafeEqual(hashDoCodigo(codigo), atual.hash)) {
+      registrarErro();
+      atual.erros += 1;
+      if (atual.erros >= CODIGO_MAX_ERROS) {
+        desafio = null;
+        throw new Erro(410, 'Código errado muitas vezes. Entre com a senha de novo para receber outro.');
+      }
+      throw new Erro(401, 'Código incorreto. Confira o e-mail e tente de novo.');
+    }
+    desafio = null;
+    return entrar();
+  }
+  if (rota === 'primeiro-acesso' && metodo === 'GET') {
     // Só diz se a senha ainda é a inicial (para o painel mostrar onde encontrá-la).
     return responderJson(res, 200, { senhaInicial: Boolean(estado.admin.provisoria) });
   }
-  if (rota === '/api/admin/logout' && metodo === 'POST') {
+  if (rota === 'logout' && metodo === 'POST') {
     return responderJson(res, 200, { ok: true }, { 'Set-Cookie': cookieDeSessao(req, '', 0) });
   }
 
   /* --- painel (exige login) --- */
-  if (!rota.startsWith('/api/admin/')) throw new Erro(404, 'Rota não encontrada.');
   exigirLogin(req);
 
-  if (rota === '/api/admin/painel' && metodo === 'GET') {
+  if (rota === 'painel' && metodo === 'GET') {
     return responderJson(res, 200, painel());
   }
 
   // Diagnóstico (só com login): mostra como a hospedagem informa o IP e o HTTPS,
   // para escolher o valor certo de CABECALHO_IP.
-  if (rota === '/api/admin/diagnostico' && metodo === 'GET') {
+  if (rota === 'diagnostico' && metodo === 'GET') {
     const ver = (nome) => (req.headers[nome] === undefined ? null : String(req.headers[nome]));
     return responderJson(res, 200, {
       ipUsadoPeloSite: ipDe(req),
-      configuracao: { CONFIAR_PROXY, CABECALHO_IP: CABECALHO_IP || '(vazio)' },
+      configuracao: { CONFIAR_PROXY, CABECALHO_IP: CABECALHO_IP || '(vazio)', codigoPorEmail: CODIGO_POR_EMAIL },
       cabecalhos: {
         'x-forwarded-for': ver('x-forwarded-for'),
         'x-real-ip': ver('x-real-ip'),
@@ -631,7 +780,7 @@ async function tratarApi(req, res, rota) {
     });
   }
 
-  if (rota === '/api/admin/agendamentos' && metodo === 'POST') {
+  if (rota === 'agendamentos' && metodo === 'POST') {
     const corpo = await lerCorpo(req);
     const { data, hora } = lerDataEHora(corpo);
     const nome = limparNome(corpo.nome);
@@ -641,7 +790,7 @@ async function tratarApi(req, res, rota) {
     return responderJson(res, 201, painel());
   }
 
-  const comId = rota.match(/^\/api\/admin\/agendamentos\/([0-9a-f-]{36})$/);
+  const comId = rota.match(/^agendamentos\/([0-9a-f-]{36})$/);
   if (comId) {
     const agendamento = estado.agendamentos.find((a) => a.id === comId[1]);
     if (!agendamento) throw new Erro(404, 'Agendamento não encontrado. Ele pode já ter sido excluído.');
@@ -662,7 +811,7 @@ async function tratarApi(req, res, rota) {
     }
   }
 
-  if (rota === '/api/admin/horario' && metodo === 'PUT') {
+  if (rota === 'horario' && metodo === 'PUT') {
     const corpo = await lerCorpo(req);
     const { data, hora } = lerDataEHora(corpo);
     const daSemana = (estado.config.semana[diaDaSemana(data)] || []).includes(hora);
@@ -684,7 +833,7 @@ async function tratarApi(req, res, rota) {
     return responderJson(res, 200, painel());
   }
 
-  if (rota === '/api/admin/dia' && metodo === 'PUT') {
+  if (rota === 'dia' && metodo === 'PUT') {
     const corpo = await lerCorpo(req);
     if (!dataValida(corpo.data)) throw new Erro(400, 'Data inválida.');
     alterarExcecao(corpo.data, (ex) => {
@@ -695,14 +844,14 @@ async function tratarApi(req, res, rota) {
     return responderJson(res, 200, painel());
   }
 
-  if (rota === '/api/admin/semana' && metodo === 'PUT') {
+  if (rota === 'semana' && metodo === 'PUT') {
     const corpo = await lerCorpo(req);
     estado.config.semana = lerSemana(corpo.semana);
     salvar();
     return responderJson(res, 200, painel());
   }
 
-  if (rota === '/api/admin/config' && metodo === 'PUT') {
+  if (rota === 'config' && metodo === 'PUT') {
     const corpo = await lerCorpo(req);
     const dias = Number(corpo.diasAbertos);
     const horas = Number(corpo.antecedenciaHoras);
@@ -718,7 +867,7 @@ async function tratarApi(req, res, rota) {
     return responderJson(res, 200, painel());
   }
 
-  if (rota === '/api/admin/senha' && metodo === 'POST') {
+  if (rota === 'senha' && metodo === 'POST') {
     const corpo = await lerCorpo(req);
     if (!senhaConfere(corpo.atual)) throw new Erro(401, 'A senha atual não confere.');
     if (typeof corpo.nova !== 'string' || corpo.nova.length < 8 || corpo.nova.length > 200) {
@@ -739,10 +888,12 @@ const servidor = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
     const rota = decodeURIComponent(url.pathname);
-    if (rota.startsWith('/api/')) {
+    if (rota.startsWith(BASE_API_PAINEL)) {
+      await tratarPainel(req, res, rota.slice(BASE_API_PAINEL.length));
+    } else if (rota.startsWith('/api/')) {
       await tratarApi(req, res, rota);
-    } else if (rota === '/admin') {
-      res.writeHead(301, { Location: '/admin/' });
+    } else if (rota === '/' + CAMINHO_PAINEL) {
+      res.writeHead(301, { Location: BASE_PAINEL });
       res.end();
     } else if (req.method === 'GET' || req.method === 'HEAD') {
       servirArquivo(req, res, rota);
@@ -767,5 +918,10 @@ carregar();
 const ENDERECO = process.env.HOST || '0.0.0.0';
 servidor.listen(PORTA, ENDERECO, () => {
   console.log(`Site:   http://localhost:${PORTA}`);
-  console.log(`Painel: http://localhost:${PORTA}/admin`);
+  // Com um caminho secreto, o endereço do painel não vai para os logs da hospedagem.
+  console.log(`Painel: ${CAMINHO_PAINEL === 'admin' ? 'http://localhost:' + PORTA + '/admin' : '(endereço definido em CAMINHO_PAINEL)'}`);
+  if (!CODIGO_POR_EMAIL) {
+    console.log('Aviso: código por e-mail desligado (faltam RESEND_API_KEY e EMAIL_CODIGO). O login pede só a senha.');
+  }
+  if (process.env.EMAIL_CODIGO && !EMAIL_CODIGO.length) console.log('Aviso: EMAIL_CODIGO não tem um e-mail válido.');
 });

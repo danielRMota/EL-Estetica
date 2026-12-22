@@ -3,6 +3,8 @@
   'use strict';
 
   const $ = (id) => document.getElementById(id);
+  // O painel pode ficar em qualquer endereço (ex.: /painel-k7x2m9/): a API fica logo abaixo dele.
+  const BASE_API = location.pathname.replace(/[^/]*$/, '') + 'api/';
 
   let p = null; // dados do painel vindos do servidor
   let ultimaChave = '';
@@ -83,7 +85,7 @@
   async function api(metodo, rota, corpo) {
     let resposta;
     try {
-      resposta = await fetch('/api/admin/' + rota, {
+      resposta = await fetch(BASE_API + rota, {
         method: metodo,
         credentials: 'same-origin',
         headers: corpo ? { 'Content-Type': 'application/json' } : {},
@@ -93,11 +95,15 @@
       throw new Error('Sem conexão com o servidor. Verifique a internet e tente de novo.');
     }
     const dados = await resposta.json().catch(() => ({}));
-    if (resposta.status === 401 && rota !== 'login' && rota !== 'senha') {
+    if (resposta.status === 401 && !rota.startsWith('login') && rota !== 'senha') {
       mostrarEntrada(p ? 'Sua sessão terminou. Entre de novo.' : '');
       throw new Error('');
     }
-    if (!resposta.ok) throw new Error(dados.erro || 'Não foi possível concluir. Tente de novo.');
+    if (!resposta.ok) {
+      const erro = new Error(dados.erro || 'Não foi possível concluir. Tente de novo.');
+      erro.status = resposta.status;
+      throw erro;
+    }
     return dados;
   }
 
@@ -122,6 +128,9 @@
     ultimaChave = chave;
 
     $('aviso-senha').hidden = !p.senhaProvisoria;
+    $('acesso-estado').textContent = p.codigoPorEmail
+      ? `Ligado. Depois da senha, o painel pede um código enviado para ${p.codigoPorEmail}.`
+      : 'Desligado: o painel pede só a senha. Para ligar, configure o envio de e-mail na hospedagem (veja o guia COLOCAR-NO-AR.md).';
     desenharNumeros();
     desenharCalendario();
     desenharDia();
@@ -138,13 +147,26 @@
 
   /* ---------- entrada ---------- */
 
+  let desafio = null; // aguardando o código do e-mail
+  let senhaDigitada = ''; // só para "Reenviar código"; some ao entrar ou voltar
+
+  function mostrarEtapa(etapa) {
+    $('form-entrada').hidden = etapa !== 'senha';
+    $('form-codigo').hidden = etapa !== 'codigo';
+    (etapa === 'senha' ? $('entrada-senha') : $('entrada-codigo')).focus();
+  }
+
   function mostrarEntrada(mensagem) {
     document.querySelectorAll('dialog[open]').forEach((d) => d.close());
     $('painel').hidden = true;
     $('tela-entrada').hidden = false;
+    desafio = null;
+    senhaDigitada = '';
     mostrarErro('entrada-erro', mensagem || '');
+    mostrarErro('codigo-erro', '');
     $('entrada-senha').value = '';
-    $('entrada-senha').focus();
+    $('entrada-codigo').value = '';
+    mostrarEtapa('senha');
   }
 
   function mostrarPainel() {
@@ -152,23 +174,87 @@
     $('painel').hidden = false;
   }
 
+  function abrirPainel(dados) {
+    desafio = null;
+    senhaDigitada = '';
+    $('entrada-senha').value = '';
+    $('entrada-codigo').value = '';
+    diaSel = null;
+    mesVisivel = null;
+    receber(dados, true);
+    mostrarPainel();
+  }
+
+  async function enviarSenha(senha) {
+    const dados = await api('POST', 'login', { senha });
+    if (dados.etapa !== 'codigo') return abrirPainel(dados);
+    desafio = dados.desafio;
+    senhaDigitada = senha;
+    $('codigo-destino').textContent =
+      `Enviamos um código de 6 dígitos para ${dados.destino}. Ele vale por ${dados.minutos} minutos.`;
+    $('entrada-codigo').value = '';
+    mostrarErro('codigo-erro', '');
+    mostrarEtapa('codigo');
+  }
+
+  function travar(formulario, travado) {
+    formulario.querySelectorAll('button').forEach((b) => (b.disabled = travado));
+  }
+
   $('form-entrada').addEventListener('submit', async (evento) => {
     evento.preventDefault();
     mostrarErro('entrada-erro', '');
+    travar($('form-entrada'), true);
     try {
-      const dados = await api('POST', 'login', { senha: $('entrada-senha').value });
-      $('entrada-senha').value = '';
-      diaSel = null;
-      mesVisivel = null;
-      receber(dados, true);
-      mostrarPainel();
+      await enviarSenha($('entrada-senha').value);
     } catch (erro) {
       mostrarErro('entrada-erro', erro.message);
+    } finally {
+      travar($('form-entrada'), false);
     }
   });
 
+  $('form-codigo').addEventListener('submit', async (evento) => {
+    evento.preventDefault();
+    mostrarErro('codigo-erro', '');
+    travar($('form-codigo'), true);
+    try {
+      abrirPainel(await api('POST', 'login/codigo', { desafio, codigo: $('entrada-codigo').value }));
+    } catch (erro) {
+      if (erro.status === 410) mostrarEntrada(erro.message);
+      else {
+        mostrarErro('codigo-erro', erro.message);
+        $('entrada-codigo').select();
+      }
+    } finally {
+      travar($('form-codigo'), false);
+    }
+  });
+
+  // Ao colar ou digitar os 6 números, confirma sozinho.
+  $('entrada-codigo').addEventListener('input', () => {
+    const campo = $('entrada-codigo');
+    campo.value = campo.value.replace(/\D/g, '').slice(0, 6);
+    if (campo.value.length === 6) $('form-codigo').requestSubmit();
+  });
+
+  $('codigo-reenviar').addEventListener('click', async () => {
+    mostrarErro('codigo-erro', '');
+    travar($('form-codigo'), true);
+    try {
+      await enviarSenha(senhaDigitada);
+      recado('Enviamos um código novo. Use o último que chegar.');
+    } catch (erro) {
+      mostrarErro('codigo-erro', erro.message);
+    } finally {
+      travar($('form-codigo'), false);
+    }
+  });
+
+  $('codigo-voltar').addEventListener('click', () => mostrarEntrada(''));
+
   $('botao-sair').addEventListener('click', async () => {
-    await fetch('/api/admin/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+    await fetch(BASE_API + 'logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
     p = null;
     ultimaChave = '';
     mostrarEntrada('');
@@ -731,7 +817,7 @@
   }
 
   // Na primeira vez, mostra onde está a senha inicial.
-  fetch('/api/admin/primeiro-acesso')
+  fetch(BASE_API + 'primeiro-acesso')
     .then((r) => r.json())
     .then((dados) => ($('entrada-dica').hidden = !dados.senhaInicial))
     .catch(() => {});

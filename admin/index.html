@@ -28,6 +28,22 @@
     <button class="botao botao-ouro" type="submit">Entrar</button>
     <p class="entrada-dica" id="entrada-dica" hidden>Primeiro acesso: a senha inicial está no arquivo <strong>dados/SENHA-INICIAL.txt</strong>, dentro da pasta do site. Depois de entrar, troque por uma senha sua em Configurações.</p>
   </form>
+
+  <form class="entrada-caixa" id="form-codigo" hidden novalidate>
+    <img src="../assets/monograma.png" alt="" width="72" height="72">
+    <h1>Confirme que é você</h1>
+    <p id="codigo-destino">Enviamos um código de 6 dígitos para o seu e-mail.</p>
+    <div class="campo">
+      <label for="entrada-codigo">Código do e-mail</label>
+      <input id="entrada-codigo" class="campo-codigo" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
+    </div>
+    <p class="erro" id="codigo-erro" role="alert" hidden></p>
+    <button class="botao botao-ouro" type="submit">Confirmar</button>
+    <p class="entrada-links">
+      <button type="button" class="botao-texto" id="codigo-reenviar">Reenviar código</button>
+      <button type="button" class="botao-texto" id="codigo-voltar">Voltar</button>
+    </p>
+  </form>
 </main>
 
 <!-- Painel -->
@@ -192,6 +208,11 @@
         <p class="erro" id="senha-erro" role="alert" hidden></p>
         <button class="botao botao-ouro" type="submit">Trocar senha</button>
       </form>
+
+      <div class="bloco">
+        <h3>Código de acesso por e-mail</h3>
+        <p class="acesso-estado" id="acesso-estado"></p>
+      </div>
     </section>
 
   </main>

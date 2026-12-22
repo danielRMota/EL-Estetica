@@ -303,6 +303,24 @@ select:focus-visible {
   font-size: 0.92rem;
 }
 
+.entrada-caixa .campo-codigo {
+  font-size: 1.6rem;
+  letter-spacing: 0.4em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.entrada-caixa > .entrada-links {
+  margin-top: -0.2rem;
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.acesso-estado {
+  color: var(--suave);
+}
+
 @media (max-width: 640px) {
   .barra-linha {
     flex-wrap: wrap;

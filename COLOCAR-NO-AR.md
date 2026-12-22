@@ -57,7 +57,7 @@ O endereço fica no topo da página do serviço, algo como **https://el-saude-es
 ## Parte 4 — Testar
 
 1. Abra o endereço do site. Os **próximos horários livres** devem aparecer na seção de agendamento.
-2. Abra **/admin** no fim do endereço (ex.: `https://el-saude-estetica.onrender.com/admin`) e entre com a senha da Parte 3.
+2. Abra **/admin** no fim do endereço (ex.: `https://el-saude-estetica.onrender.com/admin`) e entre com a senha da Parte 3. Depois de configurar a Parte 7, o painel muda para o endereço secreto.
 3. Em **Configurações**, troque por uma senha só da Dra. Ericka.
 4. Em **Horários de atendimento**, ajuste os dias e horários reais da clínica.
 5. Faça um agendamento de teste pelo site (link **Testar agendamento no site**), confira se aparece no painel e depois exclua.
@@ -68,8 +68,8 @@ O endereço fica no topo da página do serviço, algo como **https://el-saude-es
 
 O site limita tentativas de senha e agendamentos por IP. Para isso funcionar direito, precisamos ver como o Render informa o IP:
 
-1. Com o painel aberto (logado), abra no mesmo navegador: **/api/admin/diagnostico**
-   (ex.: `https://el-saude-estetica.onrender.com/api/admin/diagnostico`).
+1. Com o painel aberto (logado), troque no fim do endereço a barra final por **api/diagnostico**
+   (ex.: `https://elsaudeestetica.com/admin/api/diagnostico`, ou `.../painel-seu-endereco/api/diagnostico` com o endereço secreto).
 2. Copie o que aparecer na tela e mande para o Claude. Ali aparece o IP da sua própria internet.
 3. Se for preciso, a correção é só adicionar uma variável **CABECALHO_IP** em **Environment** no Render.
 
@@ -105,6 +105,65 @@ O **HTTPS (cadeado) é automático**: o Render cria e renova o certificado sozin
 
 ---
 
+## Parte 7 — Proteger o painel (endereço secreto + código por e-mail)
+
+São duas proteções independentes. Faça as duas.
+
+### 7.1 Endereço secreto do painel
+
+Sem configurar nada, o painel fica em `/admin`. Com um endereço secreto, o `/admin` passa a responder "página não encontrada", como qualquer página que não existe.
+
+1. Invente um endereço difícil de adivinhar, com letras, números e `-` (de 4 a 80 caracteres). Para gerar um no Windows, rode no PowerShell:
+
+   ```powershell
+   "painel-" + [guid]::NewGuid().ToString('N').Substring(0,12)
+   ```
+
+2. No Render, abra o serviço → **Environment** → **Add Environment Variable**:
+   - Key: `CAMINHO_PAINEL`
+   - Value: o endereço que você gerou (ex.: `painel-3f9a1c7e2b4d`)
+3. Clique em **Save Changes**. O Render reinicia o site em cerca de 1 minuto.
+4. O painel passa a ficar em `https://elsaudeestetica.com/painel-3f9a1c7e2b4d/` (com o seu endereço). **Salve esse link nos favoritos do celular e do computador da Dra. Ericka.** Ele não aparece em nenhum lugar do site nem nos logs do Render.
+
+> Esqueceu o endereço? Ele está em **Environment**, na variável `CAMINHO_PAINEL`.
+
+### 7.2 Código de acesso por e-mail (verificação em duas etapas)
+
+Depois da senha, o painel pede um código de 6 dígitos enviado para o e-mail da Dra. Ericka. O código vale por 10 minutos e só pode ser usado uma vez. Mesmo que alguém descubra a senha, não entra sem o e-mail dela.
+
+O envio é feito pelo **Resend**, um serviço de e-mail grátis até 3.000 e-mails por mês e 100 por dia.
+
+**a) Criar a conta e a chave**
+
+1. Crie uma conta em [resend.com](https://resend.com).
+2. Vá em **API Keys** → **Create API Key** → nome `site-clinica`, permissão **Sending access** → **Add**.
+3. Copie a chave (começa com `re_`). Ela só aparece uma vez. Não mande para ninguém.
+
+**b) Liberar o envio com o domínio da clínica (recomendado)**
+
+1. No Resend, vá em **Domains** → **Add Domain** → digite `elsaudeestetica.com`.
+2. O Resend mostra alguns registros de DNS (do tipo **MX** e **TXT**, com nomes como `send` e `resend._domainkey`).
+3. Na Hostinger: **Domínios** → `elsaudeestetica.com` → **DNS / Nameservers** → adicione **cada** registro exatamente como o Resend mostrou. Esses registros não mexem no site nem no e-mail que já existir no domínio.
+4. Volte no Resend e clique em **Verify DNS Records**. Pode levar de alguns minutos a algumas horas até ficar **Verified**.
+
+> Atalho sem domínio: se a conta do Resend for criada **com o próprio e-mail da Dra. Ericka**, dá para pular a etapa b. Nesse caso o Resend só entrega para esse e-mail, e não é preciso a variável `EMAIL_REMETENTE`.
+
+**c) Ligar no Render**
+
+Em **Environment**, adicione:
+
+| Key | Value |
+|---|---|
+| `RESEND_API_KEY` | a chave `re_...` |
+| `EMAIL_CODIGO` | o e-mail da Dra. Ericka (para mais de um, separe por vírgula) |
+| `EMAIL_REMETENTE` | `EL Saúde & Estética <painel@elsaudeestetica.com>` (só se fez a etapa b) |
+
+Clique em **Save Changes**. Depois do reinício, entre no painel: em **Configurações**, o bloco **Código de acesso por e-mail** deve dizer **Ligado**.
+
+**Se o código não chegar:** veja a caixa de spam. Se ainda assim não chegar, abra **Logs** no Render e procure "Falha ao enviar o código". Para entrar mesmo assim, apague a variável `RESEND_API_KEY` em **Environment** e salve: o painel volta a pedir só a senha até você colocar a chave de novo.
+
+---
+
 ## Atualizar o site depois
 
 Sempre que mudar algo no site, no computador:
@@ -137,7 +196,7 @@ Durante a troca de versão, o site fica fora do ar por alguns segundos (é norma
 
 - **O deploy falhou:** abra **Logs** no Render e veja a última mensagem de erro.
 - **"Não foi possível carregar a agenda" no site do Render:** confira em **Logs** se o serviço está **Live**.
-- **O painel não abre (erro 404):** a pasta `admin/` não foi para o GitHub. Confira se ela não está no `.gitignore` e faça o push de novo.
+- **O painel não abre (erro 404):** se você configurou a Parte 7, o painel não fica mais em `/admin`: use o endereço da variável `CAMINHO_PAINEL` (em **Environment**). Se não configurou, a pasta `admin/` pode não ter ido para o GitHub.
 - **Esqueci a senha do painel:** no Render, abra **Shell** e rode:
 
   ```bash
