@@ -71,7 +71,7 @@ O site limita tentativas de senha e agendamentos por IP. Para isso funcionar dir
 1. Com o painel aberto (logado), troque no fim do endereço a barra final por **api/diagnostico**
    (ex.: `https://elsaudeestetica.com/admin/api/diagnostico`, ou `.../painel-seu-endereco/api/diagnostico` com o endereço secreto).
 2. Copie o que aparecer na tela e mande para o Claude. Ali aparece o IP da sua própria internet.
-3. Se for preciso, a correção é só adicionar uma variável **CABECALHO_IP** em **Environment** no Render.
+3. Se for preciso, a correção é só adicionar uma variável **CABECALHO_IP** em **Environment** no Render. Com a Cloudflare na frente (Parte 8), o valor certo é `cf-connecting-ip`.
 
 ---
 
@@ -161,6 +161,22 @@ Em **Environment**, adicione:
 Clique em **Save Changes**. Depois do reinício, entre no painel: em **Configurações**, o bloco **Código de acesso por e-mail** deve dizer **Ligado**.
 
 **Se o código não chegar:** veja a caixa de spam. Se ainda assim não chegar, abra **Logs** no Render e procure "Falha ao enviar o código". Para entrar mesmo assim, apague a variável `RESEND_API_KEY` em **Environment** e salve: o painel volta a pedir só a senha até você colocar a chave de novo.
+
+---
+
+## Parte 8 — Cloudflare na frente do site (proteção contra DDoS)
+
+Como ficou configurado em `elsaudeestetica.com`:
+
+- **DNS:** `@` e `www` são CNAME para `el-saude-estetica.onrender.com`, **Com proxy** (nuvem laranja). Os registros do Resend (`send`, `rsend`, `resend._domainkey`, `_dmarc`) ficam **Somente DNS** para sempre: com proxy, o código do painel para de chegar.
+- **SSL/TLS:** modo **Completo (estrito)** (nunca "Flexível"), **Sempre usar HTTPS** ligado, TLS mínimo **1.2**. Certificado **Universal** (grátis); não precisa do ACM pago.
+- **Bots:** Modo de luta contra bots ligado.
+- **WAF → Regras de limitação de taxa:** `Limite da API`, caminho contém `/api/`, **20 pedidos a cada 10 segundos por IP** → bloquear por 10 segundos.
+  Atenção: essa regra tem de ficar em **limitação de taxa**. Como **regra personalizada** com "Bloquear", ela barra a agenda e o painel de todo mundo.
+- **WAF → Regras personalizadas (opcional):** `Painel fora do Brasil`, caminho contém o endereço secreto **E** país diferente de Brasil → **Desafio gerenciado** (nunca "Bloquear").
+- **Manter desligado:** Rocket Loader, Ofuscação de e-mail e regras de cache para `/api/`. Eles entram em conflito com a proteção de scripts do site.
+- **No Render:** variável `CABECALHO_IP` = `cf-connecting-ip`. Assim os limites do próprio site enxergam o IP verdadeiro de cada visitante, e não o IP da Cloudflare.
+- **Em caso de ataque:** ligue **Under Attack Mode** na Visão geral do domínio e desligue quando passar.
 
 ---
 
