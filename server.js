@@ -599,6 +599,20 @@ function lerCorpo(req) {
   });
 }
 
+// Uma "impressão digital" dos CSS e JS: muda sempre que algum deles muda.
+let versaoEmCache = null;
+function versaoDosArquivos() {
+  if (versaoEmCache) return versaoEmCache;
+  const hash = crypto.createHash('sha256');
+  for (const pasta of ['css', 'js', 'admin']) {
+    for (const nome of fs.readdirSync(path.join(RAIZ, pasta)).sort()) {
+      if (/\.(css|js)$/.test(nome)) hash.update(nome).update(fs.readFileSync(path.join(RAIZ, pasta, nome)));
+    }
+  }
+  versaoEmCache = hash.digest('hex').slice(0, 10);
+  return versaoEmCache;
+}
+
 function servirArquivo(req, res, caminhoUrl) {
   let relativo = null;
   if (caminhoUrl === '/' || caminhoUrl === '/index.html') relativo = 'index.html';
@@ -616,6 +630,28 @@ function servirArquivo(req, res, caminhoUrl) {
   if (!arquivo || !tipo || !arquivo.startsWith(RAIZ + path.sep) || !fs.existsSync(arquivo) || !fs.statSync(arquivo).isFile()) {
     res.writeHead(404, { ...SEGURANCA, 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Página não encontrada.');
+    return;
+  }
+
+  // Páginas: os links de CSS e JS ganham "?v=versão". A Cloudflare e o navegador guardam
+  // esses arquivos por horas; com um endereço novo a cada atualização, ninguém fica com o antigo.
+  if (tipo.startsWith('text/html')) {
+    const html = Buffer.from(
+      fs.readFileSync(arquivo, 'utf8').replace(
+        /((?:href|src)=")((?:css\/|js\/)?[\w-]+\.(?:css|js))"/g,
+        `$1$2?v=${versaoDosArquivos()}"`,
+      ),
+    );
+    res.writeHead(200, {
+      ...SEGURANCA,
+      'Content-Type': tipo,
+      'Cache-Control': 'no-cache',
+      'Content-Length': html.length,
+      ...(relativo.startsWith('admin/')
+        ? { 'X-Robots-Tag': 'noindex, nofollow', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }
+        : {}),
+    });
+    res.end(req.method === 'HEAD' ? undefined : html);
     return;
   }
 
