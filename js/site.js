@@ -120,9 +120,8 @@
     if (m.matches) abrirMenu(false);
   });
 
-  // A logo da abertura acompanha o ponteiro, e um anel dourado segue o mouse pela página.
+  // A logo da abertura acompanha o ponteiro.
   const logoCentral = document.querySelector('.logo-central');
-  const cursor = $('cursor');
   if (!semMovimento && matchMedia('(pointer: fine)').matches) {
     $('inicio').addEventListener('pointermove', (evento) => {
       const x = evento.clientX / innerWidth - 0.5;
@@ -130,35 +129,6 @@
       logoCentral.style.setProperty('--px', `${(x * 16).toFixed(1)}px`);
       logoCentral.style.setProperty('--py', `${(y * 16).toFixed(1)}px`);
     });
-
-    let alvoX = 0;
-    let alvoY = 0;
-    let cursorX = 0;
-    let cursorY = 0;
-    let seguindo = false;
-    const seguir = () => {
-      cursorX += (alvoX - cursorX) * 0.18;
-      cursorY += (alvoY - cursorY) * 0.18;
-      cursor.style.transform = `translate(${cursorX.toFixed(1)}px, ${cursorY.toFixed(1)}px)`;
-      if (Math.abs(alvoX - cursorX) + Math.abs(alvoY - cursorY) > 0.3) requestAnimationFrame(seguir);
-      else seguindo = false;
-    };
-    addEventListener('pointermove', (evento) => {
-      if (evento.pointerType !== 'mouse') return;
-      alvoX = evento.clientX;
-      alvoY = evento.clientY;
-      if (!cursor.classList.contains('ligado')) {
-        cursorX = alvoX;
-        cursorY = alvoY;
-        cursor.classList.add('ligado');
-      }
-      cursor.classList.toggle('sobre', Boolean(evento.target.closest('a, button, summary, input')));
-      if (!seguindo) {
-        seguindo = true;
-        requestAnimationFrame(seguir);
-      }
-    });
-    document.documentElement.addEventListener('pointerleave', () => cursor.classList.remove('ligado'));
   }
 
   // Aberto direto do computador (sem o servidor): avisa e, se a agenda estiver ligada, vai para ela.
